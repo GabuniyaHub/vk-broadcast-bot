@@ -45,6 +45,9 @@ class Telegram:
     async def photo(self, user_id, file_id, caption=""):
         return await self.call("sendPhoto", {"chat_id": user_id, "photo": file_id, "caption": caption})
 
+    async def photo_file(self, user_id, path, caption=""):
+        return await self.call("sendPhoto", {"chat_id": str(user_id), "caption": caption}, {"photo": (path.name, path.read_bytes(), "image/png")})
+
     async def delete(self, user_id, message_id):
         try:
             await self.call("deleteMessage", {"chat_id": user_id, "message_id": message_id})
