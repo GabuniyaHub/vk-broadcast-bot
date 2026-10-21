@@ -1,0 +1,32 @@
+[Unit]
+Description=VK Broadcast Telegram bot
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vk-broadcast
+Group=vk-broadcast
+WorkingDirectory=/opt/vk-broadcast-bot
+EnvironmentFile=/etc/vk-broadcast-bot.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/vk-broadcast-bot/.venv/bin/python -m vk_broadcast
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+UMask=0077
+MemoryMax=160M
+CPUQuota=40%
+Nice=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
