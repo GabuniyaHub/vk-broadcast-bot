@@ -1,5 +1,6 @@
 import asyncio
 import io
+import logging
 import time
 from urllib.parse import urlsplit
 
@@ -86,7 +87,10 @@ class VK:
         response.raise_for_status()
         payload = response.json()
         if "error" in payload:
-            raise VKError(int(payload["error"].get("error_code", 0)))
+            details = payload["error"]
+            error = VKError(int(details.get("error_code", 0)), str(details.get("error_msg", "")), method)
+            logging.getLogger(__name__).warning("vk_api_rejected method=%s code=%s reason=%s", method, error.code, error.reason)
+            raise error
         if "response" not in payload:
             raise UserError("VK вернул ответ неизвестного формата.")
         return payload["response"]

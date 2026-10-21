@@ -13,8 +13,23 @@ class UserError(Exception):
 
 
 class VKError(Exception):
-    def __init__(self, code: int):
+    def __init__(self, code: int, message="", method=""):
         self.code = code
+        self.method = method if method in {"users.get", "account.getAppPermissions", "groups.getById", "utils.resolveScreenName", "photos.getWallUploadServer", "photos.saveWallPhoto", "wall.post"} else ""
+        # Keep only a known classification, never VK raw text or request_params.
+        message = message.lower()
+        self.reason = "unspecified"
+        if code == 5:
+            if any(part in message for part in ("another ip", "different ip", "ip address", "invalid ip", "ip mismatch")):
+                self.reason = "ip_restricted"
+            elif "expired" in message:
+                self.reason = "expired"
+            elif any(part in message for part in ("revoked", "revok", "logged out")):
+                self.reason = "revoked"
+            elif any(part in message for part in ("invalid access_token", "invalid access token", "incorrect access_token")):
+                self.reason = "invalid"
+            elif any(part in message for part in ("confirm", "validation", "security check")):
+                self.reason = "validation"
         super().__init__(f"VK error {code}")
 
     @property
@@ -29,8 +44,16 @@ class VKError(Exception):
 
     @property
     def explanation(self):
+        if self.code == 5:
+            detail = {
+                "ip_restricted": "VK сообщил об ограничении токена по IP. Токен получен в другой сети и не принят с IP сервера. Нужен разрешённый для серверного использования пользовательский токен.",
+                "expired": "VK сообщил, что срок действия токена истёк. Получите новый пользовательский токен и подключите через /connect.",
+                "revoked": "VK сообщил об отзыве токена / завершении сеанса. Получите новый токен и подключите через /connect.",
+                "invalid": "VK сообщил, что access_token некорректен. Скопируйте полное значение без access_token=, кавычек и части &expires_in. Если значение полное, получите новый токен.",
+                "validation": "VK требует подтверждения авторизации. Проверьте аккаунт в VK и завершите проверку вручную, затем подключите токен заново.",
+            }.get(self.reason, "VK отклонил авторизацию, но не уточнил причину. Код 5 сам по себе не доказывает, что токен отозван: возможны ограничения токена или его сеанса. Проверьте полное значение и способ получения.")
+            return f"{detail}\nДиагностика: VK 5 / {self.reason}" + (f" / {self.method}" if self.method else "")
         return {
-            5: "Токен недействителен или отозван. Подключите VK заново.",
             6: "VK ограничил частоту запросов. Очередь подождёт.",
             7: "Приложению не разрешён этот метод VK API.",
             9: "VK включил защиту от частых действий. Отправки остановлены.",

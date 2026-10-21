@@ -50,3 +50,10 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(VKError(5).action, "auth")
         self.assertEqual(VKError(6).action, "retry")
         self.assertEqual(VKError(214).action, "fail")
+
+    def test_auth_error_reasons_are_specific_without_guessing(self):
+        for message, reason in (("access_token has expired", "expired"), ("access_token revoked", "revoked"), ("invalid access_token", "invalid"), ("User authorization failed", "unspecified")):
+            error = VKError(5, message, "users.get")
+            self.assertEqual(error.reason, reason)
+            self.assertIn(reason, error.explanation)
+        self.assertNotIn("Токен недействителен или отозван", VKError(5).explanation)

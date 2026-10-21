@@ -56,3 +56,18 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         for address in ("http://pu.vk.com/upload", "https://vk.com.evil.test/upload", "https://127.0.0.1/upload", "https://evil.test/upload"):
             with self.assertRaises(UserError):
                 VK.validate_upload_url(address)
+
+    async def test_auth_error_classifies_reason_without_leaking_token(self):
+        from vk_broadcast.domain import VKError
+        secret = "private-test-token"
+        def transport(request):
+            return httpx.Response(200, json={"error": {"error_code": 5, "error_msg": "User authorization failed: access_token was given to another IP address " + secret, "request_params": [{"key": "access_token", "value": secret}]}})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+            with self.assertLogs("vk_broadcast.clients", level="WARNING") as logs:
+                with self.assertRaises(VKError) as raised:
+                    await VK(client).identity(secret)
+        self.assertEqual(raised.exception.reason, "ip_restricted")
+        self.assertIn("users.get", raised.exception.explanation)
+        self.assertNotIn(secret, raised.exception.explanation)
+        self.assertNotIn(secret, str(vars(raised.exception)))
+        self.assertNotIn(secret, str(logs.output))
