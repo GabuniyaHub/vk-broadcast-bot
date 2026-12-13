@@ -7,6 +7,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from .domain import UserError, VKError, interval_value, label, token_text
+from .facebook import Facebook
+from .facebook_store import FacebookStore
 
 
 def button(text, data=None, url=None):
@@ -19,6 +21,7 @@ ALIASES = {"Личный кабинет": "/start", "Новая рассылка
 class Bot:
     def __init__(self, db, vk, telegram, vault, settings):
         self.db, self.vk, self.tg, self.vault, self.settings = db, vk, telegram, vault, settings
+        self.facebook = Facebook(FacebookStore(db.pool), telegram) if db is not None else None
 
     async def handle(self, update):
         callback = update.get("callback_query")
@@ -26,6 +29,8 @@ class Bot:
         sender = callback.get("from", {}) if callback else message.get("from", {})
         user_id = sender.get("id")
         if not user_id or sender.get("is_bot") or message.get("chat", {}).get("type") != "private" or message["chat"].get("id") != user_id:
+            return
+        if self.facebook and await self.facebook.route(user_id, message, callback):
             return
         user = await self.db.user(user_id)
         if callback:

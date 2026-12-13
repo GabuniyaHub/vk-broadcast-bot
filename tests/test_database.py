@@ -192,3 +192,67 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         tg.send.reset_mock()
         await bot.handle({"update_id": 13, "message": {"text": "/start", "from": {"id": 100}, "chat": {"id": -999, "type": "group"}}})
         tg.send.assert_not_awaited()
+
+    async def test_facebook_draft_group_selection_and_report_survive_retries(self):
+        from vk_broadcast.facebook_store import FacebookStore
+
+        facebook = FacebookStore(self.db.pool)
+        await facebook.add_groups(100, "Барахолки", ["first", "second"])
+        await facebook.add_groups(100, "БАРАХОЛКИ", ["first"])
+        await facebook.add_groups(200, "Барахолки", ["first"])
+        category, = await facebook.categories(100, 0)
+        self.assertEqual(category["total"], 2)
+
+        campaign = await facebook.create_draft(100, 50, "Объявление", "photo")
+        self.assertEqual(await facebook.create_draft(100, 50, "Повтор", None), campaign)
+        first = (await facebook.groups(100, 0))[0]
+        await facebook.select(100, campaign, "pick", first["id"])
+        await facebook.select(100, campaign, "pick", first["id"])
+        self.assertEqual(await facebook.progress(100, campaign), {"pending": 1})
+        await facebook.select(100, campaign, "drop", first["id"])
+        with self.assertRaises(UserError):
+            await facebook.start(100, campaign)
+        await facebook.select(100, campaign, "addcat", category["id"])
+        await facebook.start(100, campaign)
+        await facebook.start(100, campaign)
+
+        await facebook.add_groups(100, "Барахолки", ["after-start"])
+        with self.assertRaises(UserError):
+            await facebook.select(100, campaign, "addcat", category["id"])
+
+        first = await facebook.target(100, campaign)
+        await facebook.mark(100, campaign, first["group_id"], "moderation")
+        await facebook.mark(100, campaign, first["group_id"], "moderation")
+        second = await facebook.target(100, campaign)
+        self.assertNotEqual(first["group_id"], second["group_id"])
+        await facebook.mark(100, campaign, second["group_id"], "skipped")
+        self.assertIsNone(await facebook.target(100, campaign))
+        await facebook.mark(100, campaign, first["group_id"], "published")
+        with self.assertRaises(UserError):
+            await facebook.mark(100, campaign, first["group_id"], "moderation")
+        self.assertEqual(await facebook.progress(100, campaign), {"published": 1, "skipped": 1})
+
+    async def test_facebook_prompt_campaign_and_targets_are_isolated_by_owner(self):
+        from vk_broadcast.facebook_store import FacebookStore
+
+        facebook = FacebookStore(self.db.pool)
+        await facebook.save_prompt(300, 75, "draft")
+        self.assertEqual(await facebook.prompt(300, 75), "draft")
+        self.assertIsNone(await facebook.prompt(100, 75))
+        await facebook.add_groups(300, "Группы", ["mine"])
+        await facebook.add_groups(100, "Группы", ["other"])
+        campaign = await facebook.create_draft(300, 50, "Объявление", None)
+        other_group, = await facebook.groups(100, 0)
+        await facebook.select(300, campaign, "pick", other_group["id"])
+        self.assertEqual(await facebook.progress(300, campaign), {})
+
+        group, = await facebook.groups(300, 0)
+        await facebook.select(300, campaign, "pick", group["id"])
+        await facebook.start(300, campaign)
+        with self.assertRaises(UserError):
+            await facebook.start(100, campaign)
+        with self.assertRaises(UserError):
+            await facebook.mark(100, campaign, group["id"], "published")
+        self.assertFalse(await facebook.targets(100, campaign, 0))
+        self.assertEqual(await facebook.progress(300, campaign), {"pending": 1})
+        self.assertIsNone(await self.db.pool.fetchval("SELECT id FROM users WHERE id=300"))

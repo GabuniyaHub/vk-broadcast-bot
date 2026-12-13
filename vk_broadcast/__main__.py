@@ -80,7 +80,7 @@ async def run(check=False):
             await db.recover()
             bot = Bot(db, VK(client, settings.vk_version), telegram, Vault(settings.encryption_key), settings)
             worker = Worker(db, bot.vk, telegram, bot.vault)
-            await telegram.call("setMyCommands", {"commands": [{"command": name, "description": description} for name, description in [("start", "Личный кабинет"), ("connect", "Подключить или заменить VK-токен"), ("vk", "Проверка и отключение VK"), ("add", "Добавить группы по ссылкам"), ("groups", "Мои группы"), ("catalog", "Общий каталог"), ("categories", "Категории"), ("category", "Создать категорию"), ("new", "Создать объявление"), ("campaigns", "Очередь и отчёты"), ("cancel", "Выйти из текущего ввода"), ("help", "Инструкция")]]})
+            await telegram.call("setMyCommands", {"commands": [{"command": name, "description": description} for name, description in [("start", "Личный кабинет"), ("connect", "Подключить или заменить VK-токен"), ("vk", "Проверка и отключение VK"), ("add", "Добавить группы по ссылкам"), ("groups", "Мои группы"), ("catalog", "Общий каталог"), ("categories", "Категории"), ("category", "Создать категорию"), ("new", "Создать объявление"), ("campaigns", "Очередь и отчёты"), ("cancel", "Выйти из текущего ввода"), ("help", "Инструкция"), ("facebook", "Ручные публикации в Facebook")]]})
             stop = asyncio.Event()
             loop = asyncio.get_running_loop()
             for sig in (signal.SIGTERM, signal.SIGINT):

@@ -5,6 +5,7 @@ from pathlib import Path
 import asyncpg
 
 from .domain import DEFAULT_CATEGORIES, UserError, fingerprint, interval_value, label
+from .facebook_store import migrate_facebook
 
 
 async def init_connection(conn):
@@ -23,6 +24,7 @@ class Database:
     async def migrate(self):
         async with self.pool.acquire() as conn, conn.transaction():
             await conn.execute(Path(__file__).with_name("schema.sql").read_text())
+            await migrate_facebook(conn)
             for name in DEFAULT_CATEGORIES:
                 await conn.execute("INSERT INTO categories(name) VALUES($1) ON CONFLICT DO NOTHING", name)
 
