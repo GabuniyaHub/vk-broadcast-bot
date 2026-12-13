@@ -1,15 +1,12 @@
 import re
-from urllib.parse import urlsplit
+from html import escape
+from itertools import groupby
 
 from .clients import TelegramError
 from .domain import UserError
+from .facebook_links import group_batch, group_url
 from .facebook_store import PAGE_SIZE
 
-FACEBOOK_HOSTS = {"facebook.com", "www.facebook.com", "m.facebook.com", "mbasic.facebook.com"}
-GROUP_PATH = re.compile(r"/groups/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/?")
-GROUP_LIST_PAGES = {
-    "browse", "create", "discover", "feed", "joins", "notifications", "search", "your_groups",
-}
 STATUSES = {
     "pending": "Ожидает публикации",
     "published": "Опубликовано",
@@ -20,35 +17,15 @@ MARK_ACTIONS = {"pub": "published", "mod": "moderation", "skip": "skipped"}
 PROMPTS = {
     "groups": (
         "Facebook · Добавление групп\n\n"
-        "Ответьте на это сообщение. Первая строка — название категории. Далее ссылки "
-        "на группы, по одной на строку (до 20 за раз). Пример:\n\n"
-        "Объявления\nhttps://www.facebook.com/groups/example"
+        "Ответьте на это сообщение и вставьте до 20 прямых ссылок. "
+        "Чтобы выбрать категорию, напишите её название первой строкой. "
+        "Список из одних ссылок попадёт в «Без категории»."
     ),
     "draft": (
         "Facebook · Новое объявление\n\n"
         "Ответьте на это сообщение текстом либо отправьте одно фото с текстом в подписи."
     ),
 }
-
-
-def group_slug(link):
-    try:
-        if any(char.isspace() for char in link):
-            raise ValueError
-        parts = urlsplit(link)
-        if parts.scheme in {"http", "https"} and parts.netloc.lower() in FACEBOOK_HOSTS:
-            match = GROUP_PATH.fullmatch(parts.path)
-            if match:
-                slug = match[1].lower()
-                if not slug.endswith(".") and ".." not in slug and slug not in GROUP_LIST_PAGES:
-                    return slug
-    except ValueError:
-        pass
-    raise UserError("Нужна прямая ссылка вида https://www.facebook.com/groups/название-или-ID.")
-
-
-def group_url(slug):
-    return f"https://www.facebook.com/groups/{slug}/"
 
 
 def button(text, action, *ids):
@@ -78,7 +55,7 @@ class Facebook:
                 await self.tg.call("answerCallbackQuery", {"callback_query_id": callback["id"]})
             except TelegramError:
                 pass  # The button may be retried after Telegram's acknowledgement deadline.
-            await self.callback(user_id, data)
+            await self.callback(user_id, data, message.get("message_id"))
             return True
 
         command = (message.get("text") or "").split(maxsplit=1)
@@ -98,11 +75,10 @@ class Facebook:
             return True
         return False
 
-    async def callback(self, user_id, data):
+    async def callback(self, user_id, data, message_id=None):
         action, *args = data.split(":")[1:]
         actions = {
             "home": (0, self.home),
-            "groups": (1, self.groups),
             "rules": (0, self.rules),
             "add": (0, self.add_prompt),
             "new": (0, self.draft_prompt),
@@ -122,7 +98,9 @@ class Facebook:
             raise UserError("Откройте раздел заново командой /facebook.") from None
         if any(value < 0 or value >= 2**59 for value in values):
             raise UserError("Откройте раздел заново командой /facebook.")
-        if action in actions and len(values) == actions[action][0]:
+        if action == "groups" and len(values) == 1:
+            await self.groups(user_id, values[0], message_id)
+        elif action in actions and len(values) == actions[action][0]:
             await actions[action][1](user_id, *values)
         elif action in {"addcat", "pick", "drop"} and len(values) == 2:
             await self.store.select(user_id, values[0], action, values[1])
@@ -166,13 +144,7 @@ class Facebook:
             await self.tg.delete(user_id, message["message_id"])
             raise UserError("Похоже на токен. Для раздела Facebook токен не требуется.")
         if kind == "groups":
-            lines = [line.strip() for line in text.splitlines() if line.strip()]
-            if not 2 <= len(lines) <= 21:
-                raise UserError("Ответьте на запрос названием категории и 1–20 ссылками на группы.")
-            category = " ".join(lines[0].split())
-            if not 1 <= len(category) <= 60:
-                raise UserError("Название категории должно быть от 1 до 60 символов.")
-            slugs = list(dict.fromkeys(group_slug(line) for line in lines[1:]))
+            category, slugs = group_batch(text)
             await self.store.add_groups(user_id, category, slugs)
             await self.tg.send(user_id, f"Группы сохранены в категории «{category}»: {len(slugs)}.", [
                 [button("Мои группы", "groups", 0), button("Новое объявление", "new")],
@@ -190,15 +162,35 @@ class Facebook:
         )
         await self.open_campaign(user_id, campaign_id)
 
-    async def groups(self, user_id, page):
+    async def groups(self, user_id, page, message_id=None):
         rows = await self.store.groups(user_id, page)
-        buttons = [
-            [{"text": f"{row['name']} · {row['slug']}"[:64], "url": group_url(row["slug"])}]
-            for row in rows[:PAGE_SIZE]
+        sections = [f"<b>Мои группы Facebook</b> · страница {page + 1}"]
+        for category, groups in groupby(rows[:PAGE_SIZE], key=lambda row: row["name"]):
+            lines = [f"<b>{escape(category)}</b>"]
+            for row in groups:
+                slug = row["slug"]
+                label = f"Группа ID {slug}" if slug.isdecimal() else slug
+                lines.append(f'• <a href="{escape(group_url(slug))}">{escape(label)}</a>')
+            sections.append("\n".join(lines))
+        if not rows:
+            sections.append("Здесь пока нет групп." if page == 0 else "На этой странице нет групп.")
+        buttons = paged(rows, page, "groups") + [
+            [button("Добавить группы", "rules"), button("Меню Facebook", "home")],
         ]
-        buttons += paged(rows, page, "groups")
-        buttons += [[button("Добавить группы", "rules"), button("Facebook", "home")]]
-        await self.tg.send(user_id, "Мои группы Facebook" if rows else "Здесь пока нет групп.", buttons)
+        data = {
+            "chat_id": user_id, "text": "\n\n".join(sections), "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": True}, "reply_markup": {"inline_keyboard": buttons},
+        }
+        if message_id:
+            try:
+                await self.tg.call("editMessageText", {**data, "message_id": message_id})
+                return
+            except TelegramError as error:
+                if error.not_modified:
+                    return
+                if error.code != 400:
+                    raise
+        await self.tg.call("sendMessage", data)
 
     async def history(self, user_id, page):
         rows = await self.store.campaigns(user_id, page)

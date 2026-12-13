@@ -1,8 +1,18 @@
 from pathlib import Path
 
 from .domain import UserError
+from .facebook_links import UNCATEGORIZED, group_slug
 
 PAGE_SIZE = 8
+
+
+async def category_id(conn, user_id, name):
+    return await conn.fetchval(
+        """INSERT INTO fb_categories (user_id, name, name_key) VALUES ($1, $2, $3)
+        ON CONFLICT (user_id, name_key) DO UPDATE SET name=fb_categories.name
+        RETURNING id""",
+        user_id, name, name.casefold(),
+    )
 
 
 class FacebookStore:
@@ -22,23 +32,18 @@ class FacebookStore:
 
     async def add_groups(self, user_id, category, slugs):
         async with self.pool.acquire() as conn, conn.transaction():
-            category_id = await conn.fetchval(
-                """INSERT INTO fb_categories (user_id, name, name_key) VALUES ($1, $2, $3)
-                ON CONFLICT (user_id, name_key) DO UPDATE SET name=fb_categories.name
-                RETURNING id""",
-                user_id, category, category.casefold(),
-            )
+            selected_category = await category_id(conn, user_id, category)
             await conn.execute(
                 """INSERT INTO fb_groups (user_id, category_id, slug)
                 SELECT $1, $2, slug FROM unnest($3::text[]) AS groups(slug)
                 ON CONFLICT (user_id, slug) DO UPDATE SET category_id=EXCLUDED.category_id""",
-                user_id, category_id, slugs,
+                user_id, selected_category, slugs,
             )
 
     async def groups(self, user_id, page):
         return await self.pool.fetch(
             """SELECT g.id, g.slug, c.name FROM fb_groups g JOIN fb_categories c ON c.id=g.category_id
-            WHERE g.user_id=$1 ORDER BY g.id LIMIT $2 OFFSET $3""",
+            WHERE g.user_id=$1 ORDER BY c.name_key, g.id LIMIT $2 OFFSET $3""",
             user_id, PAGE_SIZE + 1, page * PAGE_SIZE,
         )
 
@@ -144,3 +149,25 @@ class FacebookStore:
 
 async def migrate_facebook(conn):
     await conn.execute(Path(__file__).with_name("facebook.sql").read_text())
+    # Older batches accidentally treated the first link as the category name.
+    legacy = await conn.fetch(
+        """SELECT c.id, c.user_id, c.name FROM fb_categories c
+        WHERE c.name ~* '^https?://' AND EXISTS (SELECT 1 FROM fb_groups g
+            WHERE g.user_id=c.user_id AND g.category_id=c.id) ORDER BY c.id"""
+    )
+    for row in legacy:
+        try:
+            slug = group_slug(row["name"])
+        except UserError:
+            continue
+        owner = row["user_id"]
+        target = await category_id(conn, owner, UNCATEGORIZED)
+        await conn.execute(
+            "UPDATE fb_groups SET category_id=$3 WHERE user_id=$1 AND category_id=$2",
+            owner, row["id"], target,
+        )
+        await conn.execute(
+            """INSERT INTO fb_groups (user_id, category_id, slug) VALUES ($1, $2, $3)
+            ON CONFLICT (user_id, slug) DO NOTHING""",
+            owner, target, slug,
+        )

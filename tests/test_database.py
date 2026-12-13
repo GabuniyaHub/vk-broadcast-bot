@@ -256,3 +256,26 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await facebook.targets(100, campaign, 0))
         self.assertEqual(await facebook.progress(300, campaign), {"pending": 1})
         self.assertIsNone(await self.db.pool.fetchval("SELECT id FROM users WHERE id=300"))
+
+    async def test_facebook_repair_recovers_first_link_and_keeps_named_groups(self):
+        from vk_broadcast.facebook_store import FacebookStore
+
+        facebook = FacebookStore(self.db.pool)
+        await facebook.add_groups(300, "https://www.facebook.com/groups/first/", ["second", "third"])
+        await facebook.add_groups(300, "https://m.facebook.com/groups/fourth", ["fifth"])
+        await facebook.add_groups(300, "Моя категория", ["fourth"])
+        await facebook.add_groups(400, "https://m.facebook.com/groups/fourth", ["other"])
+
+        await self.db.migrate()
+        await self.db.migrate()
+
+        self.assertEqual(
+            {row["slug"]: row["name"] for row in await facebook.groups(300, 0)},
+            {"first": "Без категории", "second": "Без категории", "third": "Без категории",
+             "fourth": "Моя категория", "fifth": "Без категории"},
+        )
+        self.assertEqual(
+            {row["slug"]: row["name"] for row in await facebook.groups(400, 0)},
+            {"fourth": "Без категории", "other": "Без категории"},
+        )
+        self.assertEqual(len(await facebook.categories(300, 0)), 2)

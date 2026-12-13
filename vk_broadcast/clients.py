@@ -10,8 +10,9 @@ from .domain import UserError, VKError, group_slug
 
 
 class TelegramError(Exception):
-    def __init__(self, code, retry_after=0):
+    def __init__(self, code, retry_after=0, *, not_modified=False):
         self.code, self.retry_after = code, retry_after
+        self.not_modified = not_modified
         super().__init__(f"Telegram API error {code}")
 
 
@@ -28,7 +29,11 @@ class Telegram:
             response = await self.client.post(url, json=data or {})
         payload = response.json()
         if not payload.get("ok"):
-            raise TelegramError(payload.get("error_code", response.status_code), payload.get("parameters", {}).get("retry_after", 0))
+            raise TelegramError(
+                payload.get("error_code", response.status_code),
+                payload.get("parameters", {}).get("retry_after", 0),
+                not_modified="message is not modified" in (payload.get("description") or "").lower(),
+            )
         return payload["result"]
 
     async def send(self, user_id, text, buttons=None, keyboard=False):

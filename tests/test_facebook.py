@@ -3,9 +3,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from vk_broadcast.bot import Bot
-from vk_broadcast.clients import Telegram
+from vk_broadcast.clients import Telegram, TelegramError
 from vk_broadcast.domain import UserError
-from vk_broadcast.facebook import Facebook, PROMPTS, group_slug
+from vk_broadcast.facebook import Facebook, PROMPTS
+from vk_broadcast.facebook_links import group_slug
 
 
 def message(message_id, **fields):
@@ -100,6 +101,44 @@ class FacebookTests(unittest.IsolatedAsyncioTestCase):
                 6, text="Барахолки\nhttps://facebook.com/groups/buy\nhttps://example.com/groups/buy",
             ), "groups")
         self.store.add_groups.assert_not_awaited()
+
+    async def test_links_without_category_keep_the_first_link(self):
+        await self.bot.facebook.receive(100, message(
+            6, text="https://facebook.com/groups/123/\nhttps://m.facebook.com/groups/sales/",
+        ), "groups")
+        self.store.add_groups.assert_awaited_once_with(100, "Без категории", ["123", "sales"])
+
+    async def test_single_group_link_can_be_added(self):
+        await self.bot.facebook.receive(100, message(6, text="https://facebook.com/groups/123/"), "groups")
+        self.store.add_groups.assert_awaited_once_with(100, "Без категории", ["123"])
+
+    async def test_invalid_leading_url_cannot_be_saved_as_a_category(self):
+        with self.assertRaises(UserError):
+            await self.bot.facebook.receive(100, message(
+                6, text="https://example.com/groups/123\nhttps://m.facebook.com/groups/sales/",
+            ), "groups")
+        self.store.add_groups.assert_not_awaited()
+
+    async def test_group_pages_edit_the_same_message_and_render_compact_links(self):
+        self.store.groups.return_value = [{"slug": "123", "name": "Продажи & обмен"}]
+        await self.bot.handle({"callback_query": {
+            "id": "test", "data": "fb:groups:1", "from": {"id": 100}, "message": message(4),
+        }, "update_id": 1})
+        method, payload = self.tg.call.await_args.args
+        self.assertEqual(method, "editMessageText")
+        self.assertEqual(payload["message_id"], 4)
+        self.assertEqual(payload["parse_mode"], "HTML")
+        self.assertIn("страница 2", payload["text"])
+        self.assertIn("<b>Продажи &amp; обмен</b>", payload["text"])
+        self.assertIn('<a href="https://www.facebook.com/groups/123/">Группа ID 123</a>', payload["text"])
+        self.assertEqual(len(payload["reply_markup"]["inline_keyboard"]), 2)
+        self.db.user.assert_not_awaited()
+
+    async def test_tapping_the_same_page_does_not_duplicate_the_message(self):
+        self.store.groups.return_value = []
+        self.tg.call.side_effect = TelegramError(400, not_modified=True)
+        await self.bot.facebook.groups(100, 0, message_id=4)
+        self.tg.call.assert_awaited_once()
 
     async def test_group_card_has_copy_for_short_text_and_manual_fallback_for_long_text(self):
         self.store.target.return_value = {"group_id": 3, "slug": "sale", "status": "pending"}
