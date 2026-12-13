@@ -153,7 +153,11 @@ class Bot:
         for filename, caption in steps:
             await self.tg.photo_file(user_id, assets / filename, caption)
         text = ("Подключение токена\n\n1. Нажмите «Ввести / заменить токен» ниже.\n2. Следующим сообщением отправьте только скопированный токен. На ввод — 10 минут.\n3. Дождитесь кабинета с аккаунтом и правами wall/photos. Затем /add — группы, /new — объявление.\n\nСообщение с токеном бот попытается удалить; сохранённый токен шифруется. Не отправляйте пароль VK, код входа или токен сообщества.\n\nЕсли VK пишет «application is blocked» / «Сервис заблокирован», авторизация выбранного приложения недоступна. При ip_restricted токен не принят с IP сервера. Право «Доступ в любое время» не гарантирует устранение ограничений. Пришлите администратору только текст ошибки, без токена. Доступность VFeed и выдача прав могут измениться; вход сам по себе не гарантирует автопубликацию.")
-        buttons = [[button("Ввести / заменить токен", "token")], [button("Открыть VKHost", url="https://vkhost.github.io/")], [button("Личный кабинет", "home")]]
+        buttons = [
+            [button("Ввести / заменить токен", "token")],
+            [button("Открыть VKHost", url="https://vkhost.github.io/")],
+            [button("Личный кабинет", "home"), button("Facebook", "fb:home")],
+        ]
         if self.settings.vk_client_id:
             address = "https://oauth.vk.com/authorize?" + urlencode({"client_id": self.settings.vk_client_id, "redirect_uri": "https://oauth.vk.com/blank.html", "scope": "wall,photos,groups,offline", "response_type": "token", "display": "page", "v": self.settings.vk_version})
             buttons.insert(0, [button("Авторизация своего приложения VK", url=address)])

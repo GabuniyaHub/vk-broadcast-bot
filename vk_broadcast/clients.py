@@ -36,7 +36,16 @@ class Telegram:
         if buttons:
             data["reply_markup"] = {"inline_keyboard": buttons}
         elif keyboard:
-            data["reply_markup"] = {"keyboard": [[{"text": "Личный кабинет"}, {"text": "Новая рассылка"}], [{"text": "Мои группы"}, {"text": "Добавить группы"}], [{"text": "Категории"}, {"text": "Рассылки и отчёты"}], [{"text": "Подключение VK"}, {"text": "Помощь"}]], "resize_keyboard": True}
+            data["reply_markup"] = {
+                "keyboard": [
+                    [{"text": "Личный кабинет"}, {"text": "Новая рассылка"}],
+                    [{"text": "Мои группы"}, {"text": "Добавить группы"}],
+                    [{"text": "Категории"}, {"text": "Рассылки и отчёты"}],
+                    [{"text": "Подключение VK"}, {"text": "Помощь"}],
+                    [{"text": "Facebook"}],
+                ],
+                "resize_keyboard": True,
+            }
         return await self.call("sendMessage", data)
 
     async def document(self, user_id, filename, content, caption=""):

@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from vk_broadcast.bot import Bot
+from vk_broadcast.clients import Telegram
 from vk_broadcast.domain import UserError
 from vk_broadcast.facebook import Facebook, PROMPTS, group_slug
 
@@ -44,6 +45,19 @@ class FacebookTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Facebook", self.tg.send.await_args.args[1])
         self.db.user.assert_not_awaited()
         self.bot.command.assert_not_awaited()
+
+    async def test_main_keyboard_exposes_facebook_button(self):
+        telegram = Telegram(None, "test")
+        telegram.call = AsyncMock()
+        await telegram.send(100, "Личный кабинет", keyboard=True)
+        method, payload = telegram.call.await_args.args
+        self.assertEqual(method, "sendMessage")
+        self.assertIn([{"text": "Facebook"}], payload["reply_markup"]["keyboard"])
+
+    async def test_facebook_keyboard_entry_does_not_read_vk_user(self):
+        await self.bot.handle({"message": message(4, text="Facebook"), "update_id": 1})
+        self.assertIn("Facebook", self.tg.send.await_args.args[1])
+        self.db.user.assert_not_awaited()
 
     async def test_vk_commands_and_callbacks_keep_their_dispatch(self):
         await self.bot.handle({"message": message(4, text="/connect"), "update_id": 1})

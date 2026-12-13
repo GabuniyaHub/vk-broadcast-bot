@@ -28,6 +28,7 @@ class OnboardingTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(term, captions)
         last = tg.send.await_args_list[-1].args
         self.assertEqual(last[2][0][0]["callback_data"], "token")
+        self.assertIn({"text": "Facebook", "callback_data": "fb:home"}, last[2][-1])
         self.assertNotIn("официальный кабинет разработчика", str(tg.send.await_args_list))
 
     async def test_local_guide_image_uploaded_as_multipart_not_server_path(self):

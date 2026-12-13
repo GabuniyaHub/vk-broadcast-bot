@@ -93,6 +93,9 @@ class Facebook:
             if kind:
                 await self.receive(user_id, message, kind)
                 return True
+        if message.get("text") == "Facebook":
+            await self.home(user_id)
+            return True
         return False
 
     async def callback(self, user_id, data):
